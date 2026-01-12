@@ -1,0 +1,7 @@
+path: c:\Users\User\Documents\Projects\yolo-ocr\dataset_yolo
+train: images/train
+val: images/val
+test: images/test
+
+nc: 1
+names: ['trailer_id']

@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YOLOv8 Results Viewer</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 0;
+            background-color: #222;
+            /* Darker background for better viewing */
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            /* Prevent body scroll */
+        }
+
+        .header {
+            background: #fff;
+            padding: 10px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+            z-index: 10;
+            flex-shrink: 0;
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 20px;
+            color: #333;
+        }
+
+        .controls {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        button {
+            padding: 6px 14px;
+            border: none;
+            border-radius: 4px;
+            background-color: #007bff;
+            color: white;
+            cursor: pointer;
+            font-weight: 600;
+        }
+
+        button:hover {
+            background-color: #0056b3;
+        }
+
+        button:disabled {
+            background-color: #555;
+            cursor: not-allowed;
+        }
+
+        select {
+            padding: 6px;
+            border-radius: 4px;
+            border: 1px solid #ddd;
+            width: 250px;
+        }
+
+        /* Main container takes remaining height */
+        .container {
+            flex-grow: 1;
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            height: calc(100vh - 50px);
+            /* fallback */
+            background: #222;
+        }
+
+        .image-container {
+            position: relative;
+            flex-grow: 1;
+            width: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+            background-color: #000;
+        }
+
+        img {
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            /* Ensure full image is visible */
+            display: block;
+        }
+
+        canvas {
+            position: absolute;
+            pointer-events: none;
+            /* Canvas positioning is handled securely in JS */
+        }
+
+        .info-panel {
+            background: rgba(255, 255, 255, 0.95);
+            padding: 10px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-top: 1px solid #444;
+            flex-shrink: 0;
+        }
+
+        .stats {
+            display: flex;
+            gap: 20px;
+            font-weight: bold;
+            color: #333;
+        }
+
+        .legend {
+            display: flex;
+            gap: 15px;
+            font-size: 13px;
+            align-items: center;
+        }
+
+        .badge {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 2px;
+            margin-right: 5px;
+            vertical-align: middle;
+        }
+
+        .spinner {
+            width: 40px;
+            height: 40px;
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3498db;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            0% {
+                transform: rotate(0deg);
+            }
+
+            100% {
+                transform: rotate(360deg);
+            }
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="header">
+        <h1>YOLOv8 Results Viewer</h1>
+        <div class="controls">
+            <button onclick="switchTab('results')" id="btnResults" disabled>Existing Results</button>
+            <button onclick="switchTab('live')" id="btnLive">Live Testing</button>
+        </div>
+    </div>
+
+    <!-- TEST RESULTS TAB -->
+    <div id="tabResults" class="tab-content" style="display: flex; flex-direction: column; flex-grow: 1;">
+        <div class="navigation-bar">
+            <button id="prevBtn" onclick="changeImage(-1)">❮ Prev</button>
+            <select id="imageSelect" onchange="selectImage()"></select>
+            <button id="nextBtn" onclick="changeImage(1)">Next ❯</button>
+        </div>
+
+        <div class="image-container">
+            <img id="displayImage" src="" alt="Test Image" onload="adjustCanvas(this, 'overlay')">
+            <canvas id="overlay"></canvas>
+        </div>
+
+        <div class="info-panel">
+            <div class="stats">
+                <span id="imgFilename">Filename: -</span>
+                <span id="detCount">Detections: 0</span>
+            </div>
+            <div class="legend">
+                <strong>Confidence:</strong>
+                <span><span class="badge" style="background:#00ff00"></span>> 85%</span>
+                <span><span class="badge" style="background:#ffff00"></span>> 60%</span>
+                <span><span class="badge" style="background:#ff0000"></span>
+                    < 60%</span>
+                        <label style="margin-left: 20px; cursor: pointer;">
+                            <input type="checkbox" id="showLabels" checked
+                                onchange="drawBoxes(results[currentIndex]?.predictions, 'overlay', document.getElementById('displayImage'))">
+                            Show Labels
+                        </label>
+            </div>
+        </div>
+    </div>
+
+    <!-- LIVE TESTING TAB -->
+    <div id="tabLive" class="tab-content" style="display: none; flex-direction: column; flex-grow: 1;">
+
+        <!-- Controls for Live Tab -->
+        <div class="live-controls" style="display: none; justify-content: center; gap: 10px; margin: 10px;">
+            <button id="livePrevBtn" onclick="liveSession.prev()">❮ Prev</button>
+            <span id="liveCounter" style="display: flex; align-items: center; font-weight: bold;">0 / 0</span>
+            <button id="liveNextBtn" onclick="liveSession.next()">Next ❯</button>
+            <button onclick="liveSession.clear()" style="margin-left: 20px; background-color: #dc3545;">Clear
+                All</button>
+        </div>
+
+        <div id="dropZone" class="drop-zone">
+            Drag & Drop images here to test (or click to select)
+            <input type="file" id="fileInput" multiple accept="image/*" style="display:none"
+                onchange="handleFiles(this.files)">
+        </div>
+
+        <div id="liveContainer" class="image-container" style="display:none; max-height: 70vh;">
+            <img id="liveImage" src="" onload="adjustCanvas(this, 'liveOverlay')">
+            <canvas id="liveOverlay"></canvas>
+
+            <!-- Loading Indicator -->
+            <div id="loadingOverlay"
+                style="display: none; position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.6); justify-content: center; align-items: center; flex-direction: column; color: white;">
+                <div class="spinner"></div>
+                <div style="margin-top: 10px; font-weight: bold;">Processing...</div>
+            </div>
+
+            <!-- Success Toast -->
+            <div id="successToast"
+                style="display: none; position: absolute; bottom: 20px; background: rgba(0, 255, 0, 0.8); color: black; padding: 10px 20px; border-radius: 20px; font-weight: bold;">
+                ✓ Completed
+            </div>
+        </div>
+
+        <div id="liveInfo" class="info-panel" style="display:none">
+            <div class="stats">
+                <span id="liveFilename">Filename: -</span>
+                <span id="liveDetCount">Detections: -</span>
+                <span id="liveTimings" style="margin-left: 20px; color: #666;">Timing: -</span>
+            </div>
+            <!-- Additional upload button remains accessible -->
+            <button onclick="document.getElementById('fileInput').click()">Add More Images</button>
+        </div>
+    </div>
+
+    <script>
+        let results = [];
+        let currentIndex = 0;
+        let currentLivePredictions = [];
+
+        // --- LIVE SESSION MANAGER ---
+        const liveSession = {
+            images: [], // { file, src, predictions, status, filename }
+            currentIndex: -1,
+
+            add(file, src) {
+                this.images.push({
+                    file: file,
+                    src: src,
+                    predictions: [],
+                    status: 'pending',
+                    filename: file.name,
+                    timing: null,
+                    uploadStartTime: performance.now()
+                });
+                // Switch to the newly added image immediately
+                this.currentIndex = this.images.length - 1;
+                this.updateUI();
+                this.processCurrent();
+            },
+
+            addMultiple(fileList) {
+                // If drop zone is active, hide it and show container
+                document.getElementById('dropZone').style.display = 'none';
+                document.getElementById('liveContainer').style.display = 'flex';
+                document.getElementById('liveInfo').style.display = 'flex';
+                document.querySelector('.live-controls').style.display = 'flex';
+
+                Array.from(fileList).forEach(file => {
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        this.add(file, e.target.result);
+                    };
+                    reader.readAsDataURL(file);
+                });
+            },
+
+            processCurrent() {
+                const item = this.images[this.currentIndex];
+                if (!item || item.status !== 'pending') return;
+
+                item.status = 'processing';
+                this.showLoading(true);
+
+                const uploadTime = performance.now() - item.uploadStartTime;
+                const apiStartTime = performance.now();
+
+                const formData = new FormData();
+                formData.append('image', item.file);
+
+                fetch('http://localhost:5000/predict', {
+                    method: 'POST',
+                    body: formData
+                })
+                    .then(res => res.json())
+                    .then(data => {
+                        if (data.error) throw new Error(data.error);
+
+                        const apiTime = performance.now() - apiStartTime;
+                        item.predictions = data.predictions;
+                        item.status = 'complete';
+
+                        // Store timing info
+                        item.timing = {
+                            upload_ms: Math.round(uploadTime),
+                            api_roundtrip_ms: Math.round(apiTime),
+                            ...data.timing // includes preprocess_ms, inference_ms, postprocess_ms, total_ms from backend
+                        };
+
+                        // Only update display if user is still on this image
+                        if (this.currentIndex === this.images.indexOf(item)) {
+                            this.showLoading(false);
+                            this.updateUI();
+                            this.showSuccess();
+                        }
+                    })
+                    .catch(err => {
+                        console.error("API Error:", err);
+                        item.status = 'error';
+                        item.error = err.message;
+                        this.showLoading(false);
+                        if (this.currentIndex === this.images.indexOf(item)) {
+                            alert("Error processing image: " + err.message);
+                        }
+                    });
+            },
+
+            prev() {
+                if (this.currentIndex > 0) {
+                    this.currentIndex--;
+                    this.updateUI();
+                }
+            },
+
+            next() {
+                if (this.currentIndex < this.images.length - 1) {
+                    this.currentIndex++;
+                    this.updateUI();
+                }
+            },
+
+            clear() {
+                this.images = [];
+                this.currentIndex = -1;
+                document.getElementById('dropZone').style.display = 'flex';
+                document.getElementById('liveContainer').style.display = 'none';
+                document.getElementById('liveInfo').style.display = 'none';
+                document.querySelector('.live-controls').style.display = 'none';
+                currentLivePredictions = []; // clear shared variable
+            },
+
+            updateUI() {
+                if (this.currentIndex === -1) return;
+
+                const item = this.images[this.currentIndex];
+                const img = document.getElementById('liveImage');
+
+                // Update Image
+                img.src = item.src;
+
+                // Update Controls
+                document.getElementById('livePrevBtn').disabled = this.currentIndex === 0;
+                document.getElementById('liveNextBtn').disabled = this.currentIndex === this.images.length - 1;
+                document.getElementById('liveCounter').innerText = `${this.currentIndex + 1} / ${this.images.length}`;
+
+                // Update Info
+                document.getElementById('liveFilename').innerText = `Filename: ${item.filename}`;
+                document.getElementById('liveDetCount').innerText = item.status === 'complete'
+                    ? `Detections: ${item.predictions.length}`
+                    : `Status: ${item.status}`;
+
+                // Update Timing Info
+                if (item.timing) {
+                    const t = item.timing;
+                    document.getElementById('liveTimings').innerText =
+                        `Total: ${t.api_roundtrip_ms}ms (Preprocess: ${t.preprocess_ms}ms, Inference: ${t.inference_ms}ms, Postprocess: ${t.postprocess_ms}ms)`;
+                } else {
+                    document.getElementById('liveTimings').innerText = 'Timing: -';
+                }
+
+                // Update shared predictions for drawing
+                currentLivePredictions = item.predictions;
+
+                // Redraw canvas (needs small delay for image resize if changed)
+                setTimeout(() => adjustCanvas(img, 'liveOverlay'), 10);
+            },
+
+            showLoading(isLoading) {
+                document.getElementById('loadingOverlay').style.display = isLoading ? 'flex' : 'none';
+            },
+
+            showSuccess() {
+                const toast = document.getElementById('successToast');
+                toast.style.display = 'block';
+                setTimeout(() => { toast.style.display = 'none'; }, 2000); // Hide after 2s
+            }
+        };
+
+        // --- TAB LOGIC ---
+        function switchTab(tab) {
+            document.getElementById('tabResults').style.display = tab === 'results' ? 'flex' : 'none';
+            document.getElementById('tabLive').style.display = tab === 'live' ? 'flex' : 'none';
+            document.getElementById('btnResults').disabled = tab === 'results';
+            document.getElementById('btnLive').disabled = tab === 'live';
+        }
+
+        // --- EXISTING RESULTS LOGIC ---
+        const img = document.getElementById('displayImage');
+        const select = document.getElementById('imageSelect');
+
+        fetch('results.json')
+            .then(response => response.json())
+            .then(data => {
+                results = data;
+                populateSelect();
+                loadImage(0);
+            })
+            .catch(err => console.error("Error loading results:", err));
+
+        function populateSelect() {
+            select.innerHTML = '';
+            results.forEach((item, index) => {
+                const opt = document.createElement('option');
+                opt.value = index;
+                opt.text = `${index + 1}. ${item.filename} (${item.predictions.length} det)`;
+                select.add(opt);
+            });
+        }
+
+        function loadImage(index) {
+            if (!results[index]) return;
+            currentIndex = index;
+            select.value = currentIndex;
+            const item = results[currentIndex];
+            img.src = item.filepath;
+
+            document.getElementById('prevBtn').disabled = currentIndex === 0;
+            document.getElementById('nextBtn').disabled = currentIndex === results.length - 1;
+            document.getElementById('imgFilename').textContent = `Filename: ${item.filename}`;
+            document.getElementById('detCount').textContent = `Detections: ${item.predictions.length}`;
+        }
+
+        function changeImage(step) { loadImage(currentIndex + step); }
+        function selectImage() { loadImage(parseInt(select.value)); }
+
+        // --- SHARED DRAWING LOGIC ---
+        function adjustCanvas(imageEl, canvasId) {
+            const canvas = document.getElementById(canvasId);
+            canvas.width = imageEl.width;
+            canvas.height = imageEl.height;
+            // Ensure canvas matches image exactly even if scaled
+            canvas.style.width = imageEl.width + 'px';
+            canvas.style.height = imageEl.height + 'px';
+            canvas.style.left = imageEl.offsetLeft + 'px';
+            canvas.style.top = imageEl.offsetTop + 'px';
+
+            if (canvasId === 'overlay') {
+                drawBoxes(results[currentIndex]?.predictions, canvasId, imageEl);
+            } else if (canvasId === 'liveOverlay') {
+                drawBoxes(currentLivePredictions, canvasId, imageEl);
+            }
+        }
+
+        function drawBoxes(predictions, canvasId, imageEl) {
+            const canvas = document.getElementById(canvasId);
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (!predictions) return;
+
+            const showLabels = document.getElementById('showLabels').checked; // shared setting
+
+            predictions.forEach(pred => {
+                const [x_center, y_center, w_norm, h_norm] = pred.box;
+                const w_px = w_norm * canvas.width;
+                const h_px = h_norm * canvas.height;
+                const x_px = (x_center * canvas.width) - (w_px / 2);
+                const y_px = (y_center * canvas.height) - (h_px / 2);
+
+                let color = '#ff0000';
+                if (pred.confidence > 0.85) color = '#00ff00';
+                else if (pred.confidence > 0.60) color = '#ffff00';
+
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 3;
+                ctx.strokeRect(x_px, y_px, w_px, h_px);
+
+                if (showLabels) {
+                    ctx.fillStyle = color;
+                    ctx.globalAlpha = 0.8;
+                    const text = `${pred.class} ${Math.round(pred.confidence * 100)}%`;
+                    const textWidth = ctx.measureText(text).width + 6;
+                    ctx.fillRect(x_px, y_px - 22, textWidth, 22);
+
+                    ctx.globalAlpha = 1.0;
+                    ctx.fillStyle = '#000';
+                    ctx.font = 'bold 12px Arial';
+                    ctx.fillText(text, x_px + 3, y_px - 6);
+                }
+            });
+        }
+
+        window.addEventListener('resize', () => {
+            // giving image time to resize
+            setTimeout(() => {
+                if (document.getElementById('tabResults').style.display !== 'none') adjustCanvas(img, 'overlay');
+                if (document.getElementById('tabLive').style.display !== 'none') adjustCanvas(document.getElementById('liveImage'), 'liveOverlay');
+            }, 50);
+        });
+
+        // --- LIVE TESTING LOGIC ---
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+
+        dropZone.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.style.borderColor = '#fff'; });
+        dropZone.addEventListener('dragleave', (e) => { e.preventDefault(); dropZone.style.borderColor = '#666'; });
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.style.borderColor = '#666';
+            liveSession.addMultiple(e.dataTransfer.files);
+        });
+
+        function handleFiles(files) {
+            if (files.length === 0) return;
+            liveSession.addMultiple(files);
+        }
+    </script>
+</body>
+
+</html>
